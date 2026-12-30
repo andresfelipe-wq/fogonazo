@@ -1,5 +1,5 @@
-import { encender } from './fuego.js';
-import { PLATOS, TERMINOS, LLAMA } from './platos.js';
+import { quemar } from './quema.js';
+import { PLATOS, TERMINOS } from './platos.js';
 
 // Datos del negocio. Con `whatsapp` vacío, WhatsApp pregunta a quién enviar el mensaje (modo demostración).
 const NEGOCIO = { whatsapp: '', abre: 12, cierra: 22, cerrado: 1 /* lunes */ };
@@ -19,8 +19,13 @@ function ajustar(raiz = document) {
   }
 }
 
-/* Portada */
-encender($('.portada'), $('#fuego'), $('.portada h1 svg'));
+/* Portada: la hoja de color se quema al bajar y deja ver la parrilla */
+const quieto = matchMedia('(prefers-reduced-motion:reduce)'), lim = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), suave = x => x * x * (3 - 2 * x);
+const portada = $('.portada'), centro = $('.portada .centro'), viva = $('.viva-todo');
+const avance = () => quieto.matches ? 0 : lim(-portada.getBoundingClientRect().top / Math.max(1, portada.offsetHeight - innerHeight));
+function bajar() { const a = avance(); centro.style.opacity = 1 - lim((a - .3) / .22); centro.inert = a > .45; centro.style.visibility = a > .52 ? 'hidden' : ''; portada.style.setProperty('--v', lim((a - .72) / .14)); }
+quemar(portada, $('#fuego'), { rotulo: $('.portada h1 svg'), b: innerWidth > 700 ? 'img/llamas.webp' : 'img/llamas-1000.webp', foco: () => innerWidth > innerHeight ? [.5, .3, 1] : [.62, .5, 1], estado: () => ({ q: .3 + avance() * 1.12, chispas: 1 }) }).catch(() => { });
+addEventListener('scroll', bajar, { passive: true }); bajar();
 
 /* Menú móvil */
 const nav = $('.nav'), abrirMenu = $('#abrir-menu');
@@ -28,49 +33,58 @@ const menu = v => { nav.classList.toggle('abierta', v); abrirMenu.setAttribute('
 abrirMenu.onclick = () => menu(!nav.classList.contains('abierta'));
 $$('.nav nav a').forEach(a => a.onclick = () => menu(false));
 
-/* Término de la carne */
+/* Asa tu carne: mientras se mantiene el botón, la foto cruda se quema y aparece la asada */
 const PUNTOS = [
-  { a: 'Azul', p: 'Casi muge', g: 48, m: 2, x: 'Sellada por fuera y fría en el centro. Para quien pide la carne sin miedo.', c: ['#c4002f', '#dd3a5c', '#a35056'] },
-  { a: 'Medio', p: 'Rojo y jugoso', g: 56, m: 4, x: 'Centro rojo y tibio, bordes rosados. Aquí la punta de anca suelta más jugo.', c: ['#e8405e', '#f0808f', '#94504f'] },
-  { a: 'Tres cuartos', p: 'El de la casa', g: 64, m: 6, x: 'Centro apenas rosado y corteza bien tostada. Es como la servimos si no dices nada.', c: ['#f3a0a6', '#c98480', '#824544'] },
-  { a: 'Bien asado', p: 'Sin juzgarte', g: 72, m: 9, x: 'Sin rosado, pero con el gordo derretido. La bajamos de la llama para que no se seque.', c: ['#a56b63', '#8f5751', '#6d3836'] },
+  { d: 0, a: 'Cruda', p: 'Todavía no', x: 'Le falta fuego. Sigue, que apenas está tomando color.' },
+  { d: 45, a: 'Azul', p: 'Casi muge', x: 'Sellada por fuera y fría en el centro. Para quien pide la carne sin miedo.' },
+  { d: 52, a: 'Medio', p: 'Jugosa', x: 'Roja y tibia por dentro. Suelta jugo apenas la cortas.' },
+  { d: 60, a: 'Tres cuartos', p: 'El de la casa', x: 'Centro apenas rosado y corteza bien tostada. Así la servimos si no dices nada.' },
+  { d: 69, a: 'Bien asada', p: 'Sin rojo', x: 'Pareja de lado a lado. La sacamos antes de que se seque.' },
+  { d: 76, a: 'Carbón', p: 'Te pasaste', x: 'Esta ya no se sirve. Pon otra, que carne hay.' },
 ];
-const perilla = $('#termino'), corte = $('.corte');
-let elegido = -1;
-const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-const mezcla = (a, b, t) => { const x = hex(a), y = hex(b); return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t))})`; };
-function cocinar() {
-  const v = +perilla.value, i = Math.min(2, Math.floor(v)), t = v - i, A = PUNTOS[i], B = PUNTOS[i + 1], n = Math.round(v);
-  ['centro', 'medio', 'borde'].forEach((k, j) => $('.' + k, corte).setAttribute('fill', mezcla(A.c[j], B.c[j], t)));
-  $('.centro', corte).style.scale = 1.12 - v * .17; $('.medio', corte).style.scale = 1.05 - v * .06;
-  $('#grados').textContent = Math.round(A.g + (B.g - A.g) * t) + '°';
-  $('#minutos').textContent = Math.round(A.m + (B.m - A.m) * t) + ' min';
-  if (n === elegido) return;
-  elegido = n; const q = PUNTOS[n];
-  $('#punto-rotulo').innerHTML = rotulo(q.a, q.p); $('#punto-texto').textContent = q.x;
-  perilla.setAttribute('aria-valuetext', TERMINOS[n]);
-  $$('.marcas button').forEach((b, j) => b.setAttribute('aria-pressed', j === n));
-  ajustar($('.termino'));
+const asar = $('#asar'), pedirPunto = $('#pedir-punto'), otra = $('#otra'), FRIA = 18, TOPE = 84;
+let grados = FRIA, punto = -1, presion = false, destino = null, ultimo = 0, idA = 0, carne = null;
+const en = g => PUNTOS.findLastIndex(p => g >= p.d);
+quemar($('.asador'), $('#carne'), { a: innerWidth > 700 ? 'img/cruda.webp' : 'img/cruda-1000.webp', b: innerWidth > 700 ? 'img/asada.webp' : 'img/asada-1000.webp', foco: [.32, .5, 1], estado: () => ({ q: grados < 23 ? 0 : (grados - 23) / 42 + lim((grados - 62) / 8) * .7, chispas: presion || destino !== null ? 1 : .12, tueste: lim((grados - 64) / 12) + lim((grados - 75) / 8) }) }).then(c => { carne = c; }).catch(() => { });
+function pintarPunto() {
+  $('#grados').textContent = Math.round(grados) + '°'; const n = grados > FRIA + 3 ? en(grados) : -1;
+  if (n !== punto) { punto = n; $('#punto-rotulo').innerHTML = n < 0 ? rotulo('Ásala', 'Tú mandas') : rotulo(PUNTOS[n].a, PUNTOS[n].p); $('#punto-texto').textContent = n < 0 ? 'Mantén presionado el botón y la carne se asa. Suéltala cuando esté como te gusta.' : PUNTOS[n].x; ajustar($('.mando')); }
+  if (!carne) { const im = $('.mesa img'), v = grados > 40 ? 'asada' : 'cruda'; if (!im.src.includes(v)) { im.removeAttribute('srcset'); im.src = `img/${v}.webp`; } }
+  const quieta = !presion && destino === null; pedirPunto.hidden = !(quieta && n >= 1 && n <= 4); otra.hidden = !(quieta && n >= 0); asar.hidden = quieta && n === 5;
+  asar.textContent = presion ? 'Suéltala en tu punto' : n < 0 ? 'Mantén para asar' : 'Un poco más';
+  $$('#atajos button').forEach((b, i) => b.setAttribute('aria-pressed', i + 1 === n));
 }
-perilla.oninput = cocinar;
-$$('.marcas button').forEach((b, i) => b.onclick = () => {
-  const de = +perilla.value, t0 = performance.now();
-  if (matchMedia('(prefers-reduced-motion:reduce)').matches) { perilla.value = i; return cocinar(); }
-  (function paso(ahora) { const k = Math.min(1, Math.max(0, (ahora - t0) / 500)); perilla.value = de + (i - de) * (1 - (1 - k) ** 3); cocinar(); if (k < 1) requestAnimationFrame(paso); })(t0);
-});
-$('#pedir-anca').onclick = () => { agregar('anca', elegido); abrirBolsa(); };
+function fuego(ahora) {
+  idA = 0; const dt = Math.min(.05, (ahora - ultimo) / 1000 || 0); ultimo = ahora;
+  if (presion) grados += dt * (grados < 44 ? 14 : 7); else if (destino !== null) { grados += Math.sign(destino - grados) * Math.min(Math.abs(destino - grados), dt * 30); if (grados === destino) destino = null; }
+  if (grados >= TOPE) { grados = TOPE; soltar(); }
+  pintarPunto(); if (quieto.matches) carne?.pintar(); if (presion || destino !== null) idA = requestAnimationFrame(fuego); else avisar();
+}
+const andar = () => { if (!idA) { ultimo = performance.now(); idA = requestAnimationFrame(fuego); } };
+const avisar = () => { $('#punto-aviso').textContent = punto < 0 ? '' : `${PUNTOS[punto].a}, ${Math.round(grados)} grados. ${PUNTOS[punto].x}`; };
+function prender() { if (presion || grados >= TOPE) return; destino = null; presion = true; $('.asador').classList.add('ardiendo'); andar(); }
+function soltar() { if (!presion) return; presion = false; $('.asador').classList.remove('ardiendo'); pintarPunto(); }
+function ir(g) { presion = false; destino = g; if (quieto.matches) { grados = g; destino = null; pintarPunto(); carne?.pintar(); avisar(); } else andar(); }
+asar.addEventListener('pointerdown', e => { if (e.button) return; try { asar.setPointerCapture(e.pointerId); } catch { } prender(); });
+$('.mesa').addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && !e.button) { e.preventDefault(); prender(); } });
+for (const ev of ['pointerup', 'pointercancel', 'blur']) addEventListener(ev, soltar);
+asar.addEventListener('contextmenu', e => e.preventDefault());
+asar.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); prender(); } }); asar.addEventListener('keyup', soltar);
+asar.addEventListener('click', e => { if (!e.detail && !presion) ir(PUNTOS[Math.min(4, Math.max(1, punto + 1))].d + 3); }); // lectores de pantalla: cada toque sube un punto
+$('#atajos').innerHTML = ['Azul', 'Medio', 'Tres cuartos', 'Bien asada'].map(t => `<button aria-pressed="false">${t}</button>`).join('');
+$$('#atajos button').forEach((b, i) => b.onclick = () => ir(PUNTOS[i + 1].d + 3));
+otra.onclick = () => { ir(FRIA); if (!quieto.matches) grados = Math.min(grados, 56); asar.hidden = false; asar.focus({ preventScroll: true }); };
+pedirPunto.onclick = () => { agregar('churrasco', punto - 1); abrirBolsa(); };
 
-/* Carta */
-$('.platos').innerHTML = PLATOS.map(d => `<li class="plato ${d.color}" data-tipo="${d.tipo}">${d.svg}<h3 class="rotulo">${rotulo(d.a, d.p)}</h3><p>${d.texto}</p><div class="pie"><span class="precio">${pesos(d.precio)}</span><button class="btn" data-id="${d.id}" aria-label="Agregar ${d.a} (${d.p}) al pedido">Agregar</button></div></li>`).join('');
-$('.platos').onclick = e => {
-  const b = e.target.closest('[data-id]'); if (!b) return;
+/* Carta: tajadas de foto; la que se toca se abre */
+const cartaUl = $('.tajadas');
+cartaUl.innerHTML = PLATOS.map((d, i) => `<li class="tajada${i ? '' : ' abierta'}" style="--y:${d.y}%"><img src="img/${d.id}.webp" srcset="img/${d.id}-800.webp 800w, img/${d.id}.webp 1600w" sizes="(max-width:760px) 130vw, 100vw" width="1600" height="1067" loading="lazy" alt="${d.alt}"><h3 class="rotulo">${rotulo(d.a, d.p)}</h3><p>${d.texto}</p><div class="pie"><span class="precio">${pesos(d.precio)}</span><button class="btn" data-id="${d.id}" aria-label="Agregar ${d.a} (${d.p}) al pedido">Agregar</button></div></li>`).join('');
+const abrirTajada = li => { if (li && !li.classList.contains('abierta')) { $$('.tajada.abierta').forEach(x => x.classList.remove('abierta')); li.classList.add('abierta'); } };
+cartaUl.addEventListener('pointerover', e => { if (e.pointerType === 'mouse') abrirTajada(e.target.closest('.tajada')); });
+cartaUl.addEventListener('focusin', e => abrirTajada(e.target.closest('.tajada')));
+cartaUl.onclick = e => {
+  const b = e.target.closest('[data-id]'); if (!b) return abrirTajada(e.target.closest('.tajada'));
   agregar(b.dataset.id); b.textContent = 'Al fuego'; clearTimeout(b.r); b.r = setTimeout(() => b.textContent = 'Agregar', 1100);
-};
-$('.filtros').onclick = e => {
-  const b = e.target.closest('button'); if (!b) return;
-  $$('.filtros button').forEach(x => x.setAttribute('aria-pressed', x === b));
-  const f = () => { $$('.plato').forEach(p => p.hidden = b.value && p.dataset.tipo !== b.value); ajustar($('.platos')); };
-  document.startViewTransition && !matchMedia('(prefers-reduced-motion:reduce)').matches ? document.startViewTransition(f) : f();
 };
 
 /* Pedido */
@@ -139,10 +153,30 @@ $('#form-reserva').onsubmit = e => {
   enviar(`Hola, Fogonazo. Quiero reservar una mesa para ${n === '1' ? '1 persona' : n + ' personas'} el ${dias[f.get('dia')].largo} a las ${hora12(+f.get('hora'))}\nNombre: ${f.get('nombre').trim()}`);
 };
 
-/* Tiempos en la brasa: ancho proporcional a los minutos */
-const TIEMPOS = [['Costilla', 360, '6 horas'], ['Pollo', 75, '75 min'], ['Anca', 40, '40 min'], ['Chorizo', 25, '25 min'], ['Mazorca', 15, '15 min'], ['Piña', 8, '8 min']];
-$('.barras').innerHTML = TIEMPOS.map(([q, m, t]) => `<li><span class="q">${q}</span><span class="v"><i style="--w:${(m / 360).toFixed(4)}"></i><b>${t}</b></span></li>`).join('');
+/* Tablero de salidas: a qué hora comes si pides ya, con letras que giran */
+const ABC = ' ABCDEFGHIJKLMNÑOPQRSTUVWXYZÁÉÍÓÚ0123456789:'.split(''), fichas = [], SAL = [...PLATOS].sort((x, y) => x.min - y.min);
+$('#tablero').innerHTML = SAL.map(d => `<li><span class="sr"></span><span class="hora" aria-hidden="true">${'<i></i>'.repeat(5)}<em>${'<i></i>'.repeat(2)}</em></span><span class="que" aria-hidden="true">${'<i></i>'.repeat(10)}</span><span class="tarda" aria-hidden="true">${d.min} min</span><button data-id="${d.id}" aria-label="Pedir ${d.a}">Pedir</button></li>`).join('');
+$('#tablero').onclick = e => { const b = e.target.closest('[data-id]'); if (b) { agregar(b.dataset.id); b.textContent = 'Va'; clearTimeout(b.r); b.r = setTimeout(() => b.textContent = 'Pedir', 1100); } };
+const filas = $$('#tablero li').map(li => [...li.querySelectorAll('i')].map(el => ({ el, es: ' ', va: ' ' }))); let idT = 0, tVisto = false, tAnt = 0;
+filas.flat().forEach(f => { f.el.textContent = ' '; });
+const poner = (f, c) => { f.es = c; f.el.textContent = c; f.el.classList.remove('gira'); void f.el.offsetWidth; f.el.classList.add('gira'); };
+function girar(ahora) {
+  idT = 0; if (ahora - tAnt > 42) { tAnt = ahora; for (const f of filas.flat()) if (f.es !== f.va) { if (f.pausa > 0) { f.pausa--; continue; } f.pasos--; poner(f, f.pasos > 0 ? ABC[1 + (f.pasos * 7 + f.k * 5) % (ABC.length - 2)] : f.va); } }
+  if (filas.flat().some(f => f.es !== f.va)) idT = requestAnimationFrame(girar);
+}
+function salidas() {
+  const d = bogota(), h = d.getHours(), cer = x => x.getDay() === NEGOCIO.cerrado, ya = !cer(d) && h >= NEGOCIO.abre && h < NEGOCIO.cierra, base = new Date(d);
+  if (!ya) { if (cer(d) || h >= NEGOCIO.cierra) { base.setDate(base.getDate() + 1); if (cer(base)) base.setDate(base.getDate() + 1); } base.setHours(NEGOCIO.abre, 0, 0, 0); }
+  const dia = base.getDate() === d.getDate() ? 'hoy' : (base - d) / 36e5 < 36 && base.getDate() === new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getDate() ? 'mañana' : 'el ' + base.toLocaleDateString('es-CO', { weekday: 'long' });
+  $('#salidas-texto').textContent = ya ? 'Si pides ya, comes a esta hora. El tablero cambia cada minuto con el reloj.' : `Ahora está apagada. Esta es la primera tanda de ${dia}: la brasa abre a las 12 m.`;
+  SAL.forEach((p, i) => {
+    const s = new Date(base.getTime() + p.min * 6e4), H = s.getHours(), hh = String(H % 12 || 12).padStart(2) + ':' + String(s.getMinutes()).padStart(2, '0'), txt = hh + (H < 12 ? 'AM' : 'PM') + p.a.toUpperCase().padEnd(10);
+    $('#tablero li:nth-child(' + (i + 1) + ') .sr').textContent = `${p.a}: sale a las ${hh.trim()}, tarda ${p.min} minutos.`;
+    filas[i].forEach((f, k) => { const c = txt[k]; if (c !== f.va) { f.va = c; f.k = k + i; f.pasos = 5 + k % 4; f.pausa = f.es === ' ' && !f.visto ? i * 2 + k : 0; f.visto = 1; } if (quieto.matches) poner(f, c); });
+  });
+  if (!idT && !quieto.matches) idT = requestAnimationFrame(girar);
+}
+new IntersectionObserver((l, o) => { if (l[0].isIntersecting) { o.disconnect(); tVisto = true; salidas(); } }, { threshold: .2 }).observe($('.tablero'));
 
-$('.vacia').insertAdjacentHTML('afterbegin', PLATOS[0].svg);
-pintarBolsa(); estado(); setInterval(estado, 60000); horas(); cocinar(); ajustar();
+pintarBolsa(); estado(); setInterval(() => { estado(); if (tVisto) salidas(); }, 20000); horas(); pintarPunto(); ajustar();
 document.fonts.load('900 20px Archivo').then(() => ajustar()); document.fonts.ready.then(() => ajustar());
